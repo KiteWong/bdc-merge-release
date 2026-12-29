@@ -13,11 +13,13 @@
 #      KEEP_FUSED=1      keep the fused models (default: deleted after a successful evaluation)
 #      BDC_DATA_SEED     seed for the corpus sample of the SFT dataset builders in dataset_hot_texts.py;
 #                        this pipeline never uses them — step 1 always takes the first N samples
+#      GENERAL_ABILITY=1 also score each fused model on the five general-capability tasks
+#                        (Figure 7 / Table 21) before it is deleted
 #
 # Pipeline per scenario — the paper's own, no gradient updates:
 #   step 1  run_activs_and_hot.py     activations + BDCorr plan + top-k neurons
 #   step 2  generate_hot_residual.py  --fuse_direct: (1-alpha)*W_base + alpha*W_hot, float32
-#   eval    MalayMMLU by-letter / Yue-MMLU / lm-eval 0-shot
+#   eval    MalayMMLU by-letter / Yue-MMLU (TaM official protocol) / lm-eval 0-shot
 #
 # Disk: step 1 writes ~50 GB per scenario into hot/ (the transport plans); it is only needed for
 # step 2 and can be deleted once the scenario is done.
@@ -105,11 +107,15 @@ run_eval() {  # tag
   case "$EV" in
     malay)  "$PY" "$HERE/evaluation/eval_malay.py" --model "$model" --out "$out" --batch-size 16 > "$log" 2>&1 ;;
     can)    "$PY" "$HERE/evaluation/eval_cantonese.py" --model "$model" \
-                --data-dir "$HERE/evaluation/data/yue_mmlu" --out "$out" --batch-size 16 > "$log" 2>&1 ;;
+                --data-dir "$HERE/evaluation/data/yue_mmlu" --out "$out" > "$log" 2>&1 ;;
     lmeval) "$PY" "$HERE/evaluation/eval_lmeval.py" --model "$model" --tasks "$TASKS" \
                 --out "$out" --batch-size 16 > "$log" 2>&1 ;;
   esac
   [ -f "$out" ] || { echo "[bdc] eval FAILED $tag (logs/eval_$tag.log)"; return 1; }
+  if [ "${GENERAL_ABILITY:-0}" = 1 ]; then
+    PY="$PY" bash "$HERE/evaluation/eval_general_ability.sh" "$OUT/evals/general" "$tag=$model" \
+      || echo "[bdc] general-ability eval FAILED $tag"
+  fi
   [ "${KEEP_FUSED:-0}" = 1 ] || rm -rf "$model"
 }
 
